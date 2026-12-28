@@ -45,6 +45,17 @@ EXTRA_RESOURCES = {
     ResourceType.keyvault: {},
 }
 
+# Properties the model may add to a main resource. The others could raise the cost
+# (targetWorkerCount), copy another database (createMode) or open the access.
+EXTRA_PROPERTIES = {
+    "microsoft.web/sites": {"clientAffinityEnabled"},
+    "microsoft.storage/storageaccounts": {"accessTier", "allowSharedKeyAccess", "networkAcls"},
+    "microsoft.sql/servers/databases": {"collation", "requestedBackupStorageRedundancy"},
+    "microsoft.keyvault/vaults": {"enablePurgeProtection", "networkAcls"},
+}
+
+SECRET_NAME = re.compile(r"password|passwd|secret|token|api_?key|account_?key|connection_?string", re.I)
+
 # Wherever one of these properties appears, only the safe values are accepted.
 SAFE_VALUES = {
     "httpsonly": [True], "supportshttpstrafficonly": [True],
@@ -138,6 +149,15 @@ def _walk(node, path=""):
             yield from _walk(value, f"{path}[{i}]")
 
 
+def _is_child_of(child, parents: list[str]) -> bool:
+    """The name of a child must be built from the name of a resource of this template.
+
+    `parent: sa` compiles to format('{0}/{1}', <name of sa>, 'default').
+    """
+    match = re.fullmatch(r"\[format\('\{0\}(?:/\{\d\})+', (.*)\)\]", str(child))
+    return bool(match) and any(match[1].startswith(p[1:-1] + ", ") for p in parents)
+
+
 def check_policy(rtype: ResourceType, template: dict) -> list[str]:
     reference = _reference(rtype)
     problems = []
@@ -148,6 +168,7 @@ def check_policy(rtype: ResourceType, template: dict) -> list[str]:
 
     main = {r["type"].lower(): r for r in _resources(reference)}
     limits = {**{t: 1 for t in main}, **EXTRA_RESOURCES[rtype]}
+    parents = [r["name"] for t, r in main.items() if t.count("/") == 1]
     counts: dict[str, int] = {}
     for r in _resources(template):
         kind = r.get("type", "").lower()
@@ -168,12 +189,21 @@ def check_policy(rtype: ResourceType, template: dict) -> list[str]:
             safe = SAFE_VALUES.get(key.lower())
             if safe and not any(value is s or value == s and type(value) is type(s) for s in safe):
                 problems.append(f"{r['type']}: {path} must be {' or '.join(map(str, safe))}.")
+            if SECRET_NAME.search(key) and key != "administratorLoginPassword" \
+                    and isinstance(value, str) and value:
+                problems.append(f"{r['type']}: do not write a secret in {path}.")
             if (isinstance(value, str) and "adminPassword" in value
                     and key != "administratorLoginPassword"):
                 problems.append(f"{r['type']}: adminPassword must not be used in {path}.")
 
-        if kind in main:
+        if kind not in main:
+            if not _is_child_of(r.get("name"), parents):
+                problems.append(f"{r['type']}: use parent with a resource of this template.")
+        else:
             expected = main[kind]
+            allowed = set(expected.get("properties", {})) | EXTRA_PROPERTIES.get(kind, set())
+            for name in set(r.get("properties", {})) - allowed:
+                problems.append(f"{r['type']}: the property {name} is not allowed.")
             for field in FIXED_FIELDS:
                 if r.get(field) != expected.get(field):
                     problems.append(f"{r['type']}: keep {field} exactly as in the reference template.")
@@ -195,7 +225,8 @@ def check_policy(rtype: ResourceType, template: dict) -> list[str]:
     for kind, count in counts.items():
         if count > limits.get(kind, count):
             problems.append(f"Too many {kind} resources (maximum {limits[kind]}).")
-    if "adminPassword" in json.dumps(template.get("outputs", {})):
+    if "adminPassword" in json.dumps(
+            _resolve(template.get("outputs", {}), template.get("variables", {}))):
         problems.append("Outputs must not contain the password.")
     return problems
 

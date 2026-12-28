@@ -181,6 +181,15 @@ def test_missing_az_cli_gives_a_clear_error(monkeypatch):
         deploy.run_az(["account", "show"])
 
 
+def test_windows_uses_az_cmd(az, monkeypatch):
+    """`which("az")` can return a Linux script that Windows cannot start."""
+    asked = []
+    monkeypatch.setattr(deploy.os, "name", "nt")
+    monkeypatch.setattr(deploy.shutil, "which", lambda name: asked.append(name))
+    deploy.run_az(["account", "show"])
+    assert asked == ["az.cmd"]
+
+
 def test_split_resource_id_without_providers():
     assert deploy._split_resource_id("/foo/bar") == ("/foo/bar", "bar")
 

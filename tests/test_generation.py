@@ -52,6 +52,12 @@ def test_every_documentation_example_is_valid(rtype, code):
     (T.storage, "location: location", "location: 'eastus'", "keep location"),
     (T.sql, "maxSizeBytes: 2147483648", "maxSizeBytes: 1073741824", "maxSizeBytes"),
     (T.sql, "output databaseName string = db.name", "output databaseName string = adminPassword", "password"),
+    (T.sql, "output databaseName string = db.name",
+     "var leak = adminPassword\noutput databaseName string = leak", "password"),
+    (T.sql, "maxSizeBytes: 2147483648",
+     "maxSizeBytes: 2147483648\n    createMode: 'Copy'\n    sourceDatabaseId: server.id", "createMode"),
+    (T.webapp, "reserved: true", "reserved: true\n    targetWorkerCount: 10", "targetWorkerCount"),
+    (T.keyvault, "tenantId: tenantId", "tenantId: tenantId\n    accessPolicies: []", "accessPolicies"),
     (T.keyvault, "enableRbacAuthorization: true", "enableRbacAuthorization: false", "enableRbacAuthorization"),
 ])
 def test_unsafe_or_invented_changes_are_rejected(rtype, old, new, expected):
@@ -75,6 +81,10 @@ def test_unsafe_or_invented_changes_are_rejected(rtype, old, new, expected):
                 "  parent: sa\n  name: 'default'\n}\n"
                 "resource c 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01'"
                 " = [for i in range(0, 500): {\n  parent: b\n  name: 'box${i}'\n}]", "loops"),
+    (T.storage, "resource c 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01'"
+                " = {\n  name: 'otheraccount/default/files'\n}", "use parent"),
+    (T.webapp, "resource x 'Microsoft.Web/sites/config@2023-12-01' = {\n  parent: site\n"
+               "  name: 'appsettings'\n  properties: {\n    DB_PASSWORD: 'hunter2'\n  }\n}", "secret"),
 ])
 def test_unsafe_extra_resources_are_rejected(rtype, extra, expected):
     problems = validate(rtype, reference(rtype) + "\n" + extra)[1]
@@ -93,6 +103,22 @@ def test_dangerous_features_are_refused_before_compiling(line, monkeypatch):
     from app.generation import validate as module
     monkeypatch.setattr(module, "compile_bicep", lambda s: pytest.fail("must not compile"))
     assert validate(T.storage, reference(T.storage) + "\n" + line)[1]
+
+
+@needs_bicep
+@pytest.mark.parametrize("rtype, old, new", [
+    (T.webapp, "ftpsState: 'Disabled'",
+     "ftpsState: 'Disabled'\n      alwaysOn: true\n      healthCheckPath: '/health'"),
+    (T.storage, "allowBlobPublicAccess: false", "allowBlobPublicAccess: false\n    accessTier: 'Cool'"),
+    (T.sql, "maxSizeBytes: 2147483648",
+     "maxSizeBytes: 2147483648\n    collation: 'SQL_Latin1_General_CP1_CI_AS'"),
+    (T.keyvault, "enableSoftDelete: true", "enableSoftDelete: true\n    networkAcls: {\n"
+     "      bypass: 'AzureServices'\n      defaultAction: 'Deny'\n    }"),
+])
+def test_useful_settings_are_accepted(rtype, old, new):
+    source = reference(rtype)
+    assert old in source
+    assert validate(rtype, source.replace(old, new, 1))[1] == []
 
 
 @needs_bicep

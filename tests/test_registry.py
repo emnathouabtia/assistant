@@ -6,8 +6,10 @@ def test_clean():
     assert clean("My-Shop_01") == "myshop01"
 
 
-def test_register():
+def test_register(monkeypatch):
     spec = TemplateSpec("modules/x.bicep", lambda r: {})
+    # Put the original back afterwards: the registry is shared by all the tests.
+    monkeypatch.setitem(REGISTRY, ResourceType.webapp, None)
     register(ResourceType.webapp, spec)
     assert REGISTRY[ResourceType.webapp] is spec
 
