@@ -25,10 +25,10 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       # Without Bicep the template tests would be skipped, so a failure here stops the job.
-      - name: Install Bicep
+      - name: Check Bicep
         run: |
-          az bicep install
-          ~/.azure/bin/bicep --version
+          command -v bicep || az bicep install
+          "$(python -c 'from app.generation.validate import bicep_path; print(bicep_path())')" --version
       # No secret is needed: the LLM and Azure are fake in the tests.
       - name: Run the tests
         run: pytest -q -rs
