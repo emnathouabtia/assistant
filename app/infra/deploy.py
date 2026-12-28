@@ -2,12 +2,14 @@
 import json
 import logging
 import os
+import re
 import secrets
 import shutil
 import string
 import subprocess
 import tempfile
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 from app.infra.registry import REGISTRY
@@ -27,7 +29,13 @@ DEFAULT_SKU = {"webapp": "B1", "storage": "Standard_LRS", "sql": "Basic", "keyva
 
 
 class AzError(Exception):
-    pass
+    """`str(e)` is safe to show. `detail` is set only when the template itself is at fault,
+    and `resource_index` then says which resource of the intent it belongs to."""
+
+    def __init__(self, message: str, detail: str | None = None):
+        super().__init__(message)
+        self.detail = detail
+        self.resource_index: int | None = None
 
 
 def _rg() -> str:
@@ -35,8 +43,8 @@ def _rg() -> str:
     return os.environ.get("AZ_RESOURCE_GROUP", "rg-ai-sandbox")
 
 
-def friendly(stderr: str) -> str:
-    """Translate raw Azure CLI errors into one plain sentence."""
+def _known_problem(stderr: str) -> str | None:
+    """Problems of the account, the name or the region: a new template would not help."""
     s = (stderr or "").lower()
     if "not registered for resource provider" in s or "missingsubscriptionregistration" in s:
         return "A required Azure resource provider is not registered yet."
@@ -52,8 +60,29 @@ def friendly(stderr: str) -> str:
         return "The sandbox resource group does not exist. Create it first."
     if "az login" in s:
         return "You are not signed in to Azure. Run az login first."
+    return None
+
+
+def friendly(stderr: str) -> str:
+    """Translate raw Azure CLI errors into one plain sentence."""
+    known = _known_problem(stderr)
+    if known:
+        return known
     lines = (stderr or "").strip().splitlines()
     return lines[-1] if lines else "Azure returned an error."
+
+
+TEMPLATE_ERROR = re.compile(
+    r"\bBCP\d{3}\b|InvalidTemplate|InvalidRequest|InvalidResource|InvalidParameter|BadRequest"
+    r"|ValidationFailed|NoRegisteredProviderFound", re.I)
+GUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+
+
+def template_error(stderr: str) -> str | None:
+    """The error text if Azure rejected the template itself, without subscription ids."""
+    if _known_problem(stderr) or not TEMPLATE_ERROR.search(stderr or ""):
+        return None
+    return GUID.sub("<id>", stderr.strip())[-1500:]
 
 
 def run_az(args: list[str]):
@@ -67,7 +96,7 @@ def run_az(args: list[str]):
     except subprocess.TimeoutExpired:
         raise AzError("The Azure CLI took too long to answer.")
     if p.returncode != 0:
-        raise AzError(friendly(p.stderr))
+        raise AzError(friendly(p.stderr), template_error(p.stderr))
     if not p.stdout.strip():
         return {}
     try:
@@ -122,28 +151,55 @@ def _split_resource_id(rid: str) -> tuple[str, str]:
     return namespace + "/" + "/".join(types), (names[-1] if names else "")
 
 
-def _what_if(file: str, params: dict) -> list[dict]:
-    out = _az_with_params(["deployment", "group", "what-if", "-g", _rg(),
-                           "-f", str(BASE / file), "--no-pretty-print"], params)
+@contextmanager
+def _template_file(spec, template: dict | None):
+    """Path of the template to use: the registered one, or a temporary compiled one."""
+    if template is None:
+        yield str(BASE / spec.file)
+        return
+    fd, path = tempfile.mkstemp(suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(template, f)
+        yield path
+    finally:
+        _remove(path)
+
+
+def _what_if(spec, params: dict, template: dict | None = None) -> list[dict]:
+    with _template_file(spec, template) as file:
+        out = _az_with_params(["deployment", "group", "what-if", "-g", _rg(),
+                               "-f", file, "--no-pretty-print"], params)
     return out.get("changes", [])
 
 
-def plan(intent) -> dict:
-    """Validate, preview with what-if, and store a plan. Nothing is created."""
+def plan(intent, templates: list[dict] | None = None) -> dict:
+    """Validate, preview with what-if, and store a plan. Nothing is created.
+
+    `templates` are validated, compiled templates, one per resource. They are stored with
+    the plan, so deploy() runs exactly what was previewed. Without them the registered
+    templates are used.
+    """
     problems = check_intent(intent)  # second line of defence
     if problems:
         raise AzError("; ".join(problems))
 
     summary, warnings, cost = [], [], 0
     types = {r.type.value for r in intent.resources}
-    for r in intent.resources:
+    templates = templates or [None] * len(intent.resources)
+    for i, r in enumerate(intent.resources):
         spec = REGISTRY.get(r.type)
         if spec is None:
             raise AzError(f"No template is registered for {r.type.value}.")
         params = spec.to_params(r)
         if r.type.value == "sql":
             params["adminPassword"] = "Placeholder1!"  # what-if only, never deployed
-        for ch in _what_if(spec.file, params):
+        try:
+            changes = _what_if(spec, params, templates[i])
+        except AzError as e:
+            e.resource_index = i
+            raise
+        for ch in changes:
             if ch.get("changeType") == "Ignore":
                 continue
             rtype, name = _split_resource_id(ch.get("resourceId", ""))
@@ -163,7 +219,7 @@ def plan(intent) -> dict:
     plan_id = "p_" + uuid.uuid4().hex[:6]
     result = {"type": "plan", "plan_id": plan_id, "summary": summary,
               "estimated_monthly_cost_usd": cost, "warnings": warnings}
-    PLANS[plan_id] = {"intent": intent, "result": result, "deployed": False}
+    PLANS[plan_id] = {"intent": intent, "templates": templates, "result": result, "deployed": False}
     logger.info("plan %s created with %d changes", plan_id, len(summary))
     return result
 
@@ -188,9 +244,9 @@ def deploy(plan_id: str) -> dict:
             secrets_out["sql_admin_password"] = pw  # shown once, never logged
         name = f"{dep_id}-{i}"
         try:
-            _az_with_params(["deployment", "group", "create", "-g", _rg(), "-n", name,
-                             "-f", str(BASE / spec.file), "--mode", "Incremental", "--no-wait"],
-                            params)
+            with _template_file(spec, p["templates"][i]) as file:
+                _az_with_params(["deployment", "group", "create", "-g", _rg(), "-n", name,
+                                 "-f", file, "--mode", "Incremental", "--no-wait"], params)
         except AzError as e:
             DEPLOYMENTS[dep_id] = {"names": names, "secrets": {}, "error": str(e)}
             return {"deployment_id": dep_id, "state": "failed", "message": str(e)}

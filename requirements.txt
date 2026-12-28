@@ -8,3 +8,5 @@ pyyaml
 pytest
 httpx
 python-dotenv
+langgraph
+chromadb
