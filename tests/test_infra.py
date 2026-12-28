@@ -30,7 +30,7 @@ import pytest
 @pytest.mark.skipif(shutil.which("az") is None, reason="Azure CLI not installed")
 def test_webapp_bicep_compiles():
     result = subprocess.run(
-        ["az", "bicep", "build", "--file", "app/infra/modules/webapp.bicep", "--stdout"],
-        capture_output=True, text=True, shell=True,
+        [shutil.which("az.cmd") or "az", "bicep", "build", "--file", "app/infra/modules/webapp.bicep", "--stdout"],
+        capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
