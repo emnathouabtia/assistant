@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import chromadb
 import pytest
@@ -97,6 +98,15 @@ def test_confirm_deploys_once():
     s.handle_chat("s", "a storage account")
     assert s.handle_confirm("s", "p_1", True)["type"] == "status"
     assert s.handle_confirm("s", "p_1", True)["type"] == "error"
+    assert w.deployed == ["p_1"]
+
+
+def test_simultaneous_clicks_deploy_once():
+    w = World(); s = w.service()
+    s.handle_chat("s", "a storage account")
+    with ThreadPoolExecutor(8) as pool:
+        replies = list(pool.map(lambda _: s.handle_confirm("s", "p_1", True)["type"], range(8)))
+    assert sorted(replies) == ["error"] * 7 + ["status"]
     assert w.deployed == ["p_1"]
 
 

@@ -126,8 +126,8 @@ def arm():
     compiled = {}
     for name in ("storage", "sql", "keyvault"):
         result = subprocess.run(
-            ["az", "bicep", "build", "--file", str(MODULES / f"{name}.bicep"), "--stdout"],
-            capture_output=True, text=True, shell=True,
+            [shutil.which("az.cmd") or "az", "bicep", "build", "--file", str(MODULES / f"{name}.bicep"), "--stdout"],
+            capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stderr
         compiled[name] = json.loads(result.stdout)

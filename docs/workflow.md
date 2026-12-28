@@ -80,6 +80,16 @@ uvicorn app.main:app --reload      # then open http://127.0.0.1:8000
 real, the LLM and Azure are fake. `ASSISTANT_MODE=live` uses the keys in `.env`, `az login` and
 `az bicep install`, and really deploys after confirmation.
 
+## Tests
+
+```bash
+pytest                                              # no key, no Azure account
+RUN_AZURE_TESTS=1 pytest tests/test_live_azure.py   # real what-if, creates nothing
+```
+
+In PowerShell, run `$env:RUN_AZURE_TESTS = "1"` first. `.github/workflows/ci.yml` runs the first
+command on every pull request and on every push to `main`. It needs no secret.
+
 ## Known limits
 
 - Sessions, plans and deployments are in memory: a restart loses them.

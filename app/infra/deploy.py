@@ -87,7 +87,8 @@ def template_error(stderr: str) -> str | None:
 
 def run_az(args: list[str]):
     """Run the Azure CLI, parse its JSON output, raise AzError with a plain message."""
-    az = shutil.which("az") or "az"  # resolves az.cmd on Windows
+    # On Windows "az" alone may resolve to the Linux script installed next to az.cmd.
+    az = shutil.which("az.cmd" if os.name == "nt" else "az") or "az"
     try:
         p = subprocess.run([az, *args, "--output", "json"], capture_output=True,
                            encoding="utf-8", errors="replace", timeout=AZ_TIMEOUT_SECONDS)
