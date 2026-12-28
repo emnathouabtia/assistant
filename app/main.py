@@ -1,12 +1,17 @@
+from pathlib import Path
+
+from dotenv import load_dotenv
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from app.conversation.mocks import mock_deploy, mock_parse, mock_plan, mock_status
-from app.conversation.orchestrator import Orchestrator
+from app.workflow.service import build_service
+
+load_dotenv()
 
 app = FastAPI(title="Azure AI Provisioning Assistant")
 
-orch = Orchestrator(parse=mock_parse, plan=mock_plan, deploy=mock_deploy, status=mock_status)
+service = build_service()   # ASSISTANT_MODE=mock (default) or live
 
 
 class ChatIn(BaseModel):
@@ -21,6 +26,11 @@ class ConfirmIn(BaseModel):
     accept_cost: bool = False
 
 
+@app.get("/", include_in_schema=False)
+def ui():
+    return FileResponse(Path(__file__).parent / "web" / "index.html")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
@@ -28,17 +38,14 @@ def health():
 
 @app.post("/chat")
 def chat(body: ChatIn):
-    return orch.handle_chat(body.session_id, body.message)
+    return service.handle_chat(body.session_id, body.message)
 
 
 @app.post("/confirm")
 def confirm(body: ConfirmIn):
-    return orch.handle_confirm(body.session_id, body.plan_id, body.approve)
+    return service.handle_confirm(body.session_id, body.plan_id, body.approve, body.accept_cost)
 
 
 @app.get("/status/{session_id}")
 def status(session_id: str):
-    return orch.handle_status(session_id)
-@app.post("/confirm")
-def confirm(body: ConfirmIn):
-    return orch.handle_confirm(body.session_id, body.plan_id, body.approve, body.accept_cost)
+    return service.handle_status(session_id)

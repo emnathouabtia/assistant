@@ -1,0 +1,22 @@
+[
+  {"query": "web app with environment variables", "type": "webapp", "expect": "App settings"},
+  {"query": "install the pip dependencies when I deploy the code", "type": "webapp", "expect": "App settings"},
+  {"query": "keep the HTTP logs of the site for a few days", "type": "webapp", "expect": "Logging"},
+  {"query": "I want to see what my application prints", "type": "webapp", "expect": "Logging"},
+  {"query": "ping /health to check the app is up", "type": "webapp", "expect": "Health check"},
+  {"query": "do not let the app go to sleep when idle", "type": "webapp", "expect": "Health check"},
+  {"query": "run gunicorn at startup", "type": "webapp", "expect": "Health check"},
+  {"query": "force https on the website", "type": "webapp", "expect": "Security"},
+  {"query": "storage with blob versioning", "type": "storage", "expect": "Blob versioning"},
+  {"query": "recover files deleted by mistake", "type": "storage", "expect": "Blob versioning"},
+  {"query": "add a container called uploads", "type": "storage", "expect": "Blob containers"},
+  {"query": "a place for customer pictures, one folder", "type": "storage", "expect": "Blob containers"},
+  {"query": "delete files older than 90 days", "type": "storage", "expect": "Lifecycle"},
+  {"query": "move old logs to a cheaper tier", "type": "storage", "expect": "Lifecycle"},
+  {"query": "restore the database to yesterday", "type": "sql", "expect": "Backups"},
+  {"query": "keep backups for 5 days", "type": "sql", "expect": "Backups"},
+  {"query": "case sensitive text sorting", "type": "sql", "expect": "Size and collation"},
+  {"query": "vault that nobody can permanently delete", "type": "keyvault", "expect": "Soft delete"},
+  {"query": "only allow my office IP address", "type": "keyvault", "expect": "Network rules"},
+  {"query": "BCP037 property is not allowed on objects of type", "type": "storage", "expect": "Common compilation errors"}
+]

@@ -78,6 +78,10 @@
     .badge.state.failed { background: var(--err-bg); border-color: var(--err-line); color: var(--err-ink); }
     .badge.state.pending { background: #eef1f5; color: var(--muted); }
     .secret { letter-spacing: .1em; }
+    details { margin: .5rem 0; }
+    summary { cursor: pointer; }
+    .bicep { max-height: 320px; overflow: auto; padding: .6rem; background: var(--bg);
+             border: 1px solid var(--line); border-radius: 8px; font-size: .8rem; }
     form { max-width: 860px; margin: 0 auto; padding: 0 1rem; display: flex; gap: .5rem; }
     input[type=text] {
       flex: 1; min-width: 0; font: inherit; padding: .6rem .7rem;
@@ -238,6 +242,17 @@
       if (warnings.length) {
         card.append(el("h3", {}, "Warnings"),
           el("ul", { class: "warnings" }, warnings.map((w) => el("li", {}, w))));
+      }
+
+      for (const t of plan.templates || []) {
+        const sources = [...new Set((t.sources || []).map((s) => s.title))];
+        card.append(el("details", {},
+          el("summary", {}, "Bicep for " + t.name + " (" + t.resource + "), " +
+            (t.origin === "generated" ? "adapted by the AI" : "standard template")),
+          el("pre", { class: "bicep mono" }, t.bicep || ""),
+          sources.length
+            ? el("p", { class: "muted small" }, "Documentation consulted: " + sources.join("; "))
+            : null));
       }
 
       const confirm = el("button", { type: "button", class: "primary" }, "Confirm and deploy");
@@ -492,6 +507,9 @@
             type: "plan", plan_id: "p_mock1",
             summary: [{ change: "Create", resource: "Microsoft.Storage/storageAccounts", name: "stshopx7k2nfdd65fo" }],
             estimated_monthly_cost_usd: 1, warnings: [],
+            templates: [{ resource: "storage", name: "shop", origin: "generated",
+              bicep: "resource sa 'Microsoft.Storage/storageAccounts@2023-05-01' = {\n  // ...\n}",
+              sources: [{ title: "Storage account: Blob versioning and soft delete", source: "" }] }],
           };
         }
         if (/^(yes|deploy|cancel|no)\b/.test(text)) {
